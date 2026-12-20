@@ -14,7 +14,6 @@ function jsonResponse(data, status = 200) {
 
 export default {
   async fetch(request, env) {
-    // 1. الرد على طلبات CORS Preflight
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
@@ -22,7 +21,6 @@ export default {
       });
     }
 
-    // 2. السماح فقط بـ POST للتحقق
     if (request.method !== "POST") {
       return jsonResponse({ ok: false, valid: false, reason: "Method not allowed" }, 405);
     }
@@ -47,7 +45,6 @@ export default {
         return jsonResponse({ ok: false, valid: false, reason: "صيغة CODES_JSON غير صالحة." }, 500);
       }
 
-      // البحث عن الكود (مطابقة مباشرة أو بدون حساسية لحالة الأحرف)
       let entry = codesMap[code];
       if (!entry) {
         const foundKey = Object.keys(codesMap).find(
@@ -71,7 +68,6 @@ export default {
         }
       }
 
-      // فحص اختياري لربط الماك إذا كان محدداً داخل الكود
       if (entry.mac) {
         const expectedMac = String(entry.mac).trim().toLowerCase();
         if (mac && mac !== expectedMac) {
