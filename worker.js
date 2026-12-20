@@ -1,68 +1,91 @@
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Content-Type": "application/json; charset=utf-8"
+};
+
+function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: CORS_HEADERS
+  });
+}
+
 export default {
   async fetch(request, env) {
-    const corsHeaders = {
-      "Access-Control-Allow-Origin": "*", // أو ضع رابط GitHub Pages الخاص بك لزيادة الأمان
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type"
-    };
-
+    // 1. الرد على طلبات CORS Preflight
     if (request.method === "OPTIONS") {
-      return new Response(null, { headers: corsHeaders });
+      return new Response(null, {
+        status: 204,
+        headers: CORS_HEADERS
+      });
     }
 
+    // 2. السماح فقط بـ POST للتحقق
     if (request.method !== "POST") {
-      return Response.json({ ok: false, reason: "Method not allowed" }, { status: 405, headers: corsHeaders });
+      return jsonResponse({ ok: false, valid: false, reason: "Method not allowed" }, 405);
     }
 
     try {
-      const body = await request.json();
-      const rawCode = String(body?.code || "");
+      const body = await request.json().catch(() => ({}));
+      const code = String(body?.code || "").trim();
       const mac = String(body?.mac || "").trim().toLowerCase();
 
-      const code = rawCode
-        .trim()
-        .replace(/^["'`“”‘’]+|["'`“”‘’]+$/g, "")
-        .trim()
-        .toUpperCase();
-
       if (!code) {
-        return Response.json({ ok: false, reason: "أدخل كود التفعيل أولاً." }, { status: 400, headers: corsHeaders });
+        return jsonResponse({ ok: false, valid: false, reason: "يرجى إدخال كود التفعيل." }, 400);
       }
 
-      // قراءة قاعدة الأكواد من متغير بيئة سرّي (JSON)
-      const codesMap = JSON.parse(env.CODES_JSON || "{}");
-      const entry = codesMap[code];
+      if (!env.CODES_JSON) {
+        return jsonResponse({ ok: false, valid: false, reason: "CODES_JSON غير مضبوط على الخادم." }, 500);
+      }
+
+      let codesMap;
+      try {
+        codesMap = JSON.parse(env.CODES_JSON);
+      } catch {
+        return jsonResponse({ ok: false, valid: false, reason: "صيغة CODES_JSON غير صالحة." }, 500);
+      }
+
+      // البحث عن الكود (مطابقة مباشرة أو بدون حساسية لحالة الأحرف)
+      let entry = codesMap[code];
+      if (!entry) {
+        const foundKey = Object.keys(codesMap).find(
+          (k) => String(k).trim().toLowerCase() === code.toLowerCase()
+        );
+        if (foundKey) entry = codesMap[foundKey];
+      }
 
       if (!entry) {
-        return Response.json({ ok: false, reason: "كود التفعيل غير صحيح." }, { status: 404, headers: corsHeaders });
+        return jsonResponse({ ok: false, valid: false, reason: "كود التفعيل غير صحيح." }, 401);
       }
 
       if (entry.active === false) {
-        return Response.json({ ok: false, reason: "كود التفعيل معطّل." }, { status: 403, headers: corsHeaders });
+        return jsonResponse({ ok: false, valid: false, reason: "كود التفعيل معطّل." }, 403);
       }
 
       if (entry.expires) {
-        const exp = new Date(entry.expires);
-        if (!Number.isNaN(exp.getTime()) && Date.now() > exp.getTime()) {
-          return Response.json({ ok: false, reason: "انتهت صلاحية كود التفعيل." }, { status: 403, headers: corsHeaders });
+        const expTime = new Date(entry.expires).getTime();
+        if (!Number.isNaN(expTime) && Date.now() > expTime) {
+          return jsonResponse({ ok: false, valid: false, reason: "انتهت صلاحية كود التفعيل." }, 403);
         }
       }
 
-      // ربط اختياري بعنوان MAC إذا كان محدداً في السجل
-      if (entry.mac && mac && entry.mac.toLowerCase() !== mac) {
-        return Response.json({ ok: false, reason: "هذا الكود مرتبط بجهاز آخر." }, { status: 403, headers: corsHeaders });
+      // فحص اختياري لربط الماك إذا كان محدداً داخل الكود
+      if (entry.mac) {
+        const expectedMac = String(entry.mac).trim().toLowerCase();
+        if (mac && mac !== expectedMac) {
+          return jsonResponse({ ok: false, valid: false, reason: "هذا الكود مرتبط بجهاز آخر." }, 403);
+        }
       }
 
-      return Response.json({
+      return jsonResponse({
         ok: true,
-        code,
-        expires: entry.expires || null,
-        host: entry.host || "",
-        username: entry.username || "",
-        password: entry.password || ""
-      }, { headers: corsHeaders });
-    } catch (_) {
-      return Response.json({ ok: false, reason: "خطأ في معالجة الطلب." }, { status: 500, headers: corsHeaders });
+        valid: true,
+        entry
+      }, 200);
+    } catch {
+      return jsonResponse({ ok: false, valid: false, reason: "حدث خطأ غير متوقع في الخادم." }, 500);
     }
   }
 };
